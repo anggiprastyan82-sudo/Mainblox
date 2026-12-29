@@ -1,0 +1,6 @@
+{
+  "name": "MAINBLOX",
+  "description": "Tempat topup robux terpercaya emang agak mahal tapi gak scam pastinya!! Platform top-up Roblox lengkap dengan checkout tamu, verifikasi username Roblox, pembayaran QRIS, pelacakan pesanan, dan dashboard admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

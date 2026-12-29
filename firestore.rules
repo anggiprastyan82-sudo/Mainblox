@@ -1,0 +1,638 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapSuperAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'officialmainku@gmail.com' ||
+        request.auth.token.email == 'anggiprastyan82@gmail.com'
+      );
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapSuperAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'superadmin' &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.isActive == true
+      );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isEmailVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.isActive == true &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin', 'superadmin']
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'email', 'whatsapp', 'robloxUsername', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid.size() <= 128 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isOptionalString(data, 'whatsapp', 24) &&
+        isOptionalString(data, 'robloxUsername', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMember(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'permissions', 'isActive', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'permissions', 'isActive', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == adminId && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role is string && data.role in ['admin', 'superadmin'] &&
+        data.permissions is list && data.permissions.size() <= 20 &&
+        (data.permissions.size() == 0 || data.permissions[0] is string) &&
+        data.isActive is bool &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'displayOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'slug', 'description', 'displayOrder', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$') &&
+        isOptionalString(data, 'description', 300) &&
+        data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 100000 &&
+        data.isActive is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'robuxAmount', 'price', 'productType', 'isActive', 'isFeatured', 'displayOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'description', 'imageUrl', 'robuxAmount', 'price', 'categoryId', 'categoryName', 'productType', 'terms', 'isActive', 'isFeatured', 'displayOrder', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isOptionalString(data, 'description', 2000) &&
+        isOptionalString(data, 'imageUrl', 500000) &&
+        data.robuxAmount is number && data.robuxAmount >= 0 && data.robuxAmount <= 10000000 &&
+        data.price is number && data.price > 0 && data.price <= 1000000000 &&
+        isOptionalString(data, 'categoryId', 128) &&
+        isOptionalString(data, 'categoryName', 80) &&
+        data.productType is string && data.productType in ['username', 'gamepass', 'login'] &&
+        isOptionalString(data, 'terms', 2000) &&
+        data.isActive is bool &&
+        data.isFeatured is bool &&
+        data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'guestTokenHash', 'customerType', 'userId', 'customerEmail',
+          'whatsapp', 'robloxUsername', 'robloxDisplayName', 'robloxUserId', 'robloxAvatarUrl',
+          'gamepassUrl', 'productId', 'productNameSnapshot', 'productTypeSnapshot',
+          'robuxAmountSnapshot', 'priceSnapshot', 'paymentStatus', 'orderStatus',
+          'paymentDeadline', 'proofSubmitted', 'internalNotes', 'publicNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'guestTokenHash', 'customerType', 'userId', 'customerEmail',
+          'whatsapp', 'robloxUsername', 'robloxDisplayName', 'robloxUserId', 'robloxAvatarUrl',
+          'gamepassUrl', 'productId', 'productNameSnapshot', 'productTypeSnapshot',
+          'robuxAmountSnapshot', 'priceSnapshot', 'paymentStatus', 'orderStatus',
+          'paymentDeadline', 'proofSubmitted', 'internalNotes', 'publicNote',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 40 && data.orderId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.guestTokenHash is string && data.guestTokenHash.size() <= 128 &&
+        data.customerType is string && data.customerType in ['guest', 'registered'] &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.customerEmail is string && data.customerEmail.size() <= 160 &&
+        data.whatsapp is string && data.whatsapp.size() >= 8 && data.whatsapp.size() <= 24 &&
+        data.robloxUsername is string && data.robloxUsername.size() >= 2 && data.robloxUsername.size() <= 40 &&
+        data.robloxDisplayName is string && data.robloxDisplayName.size() <= 60 &&
+        data.robloxUserId is string && data.robloxUserId.size() <= 40 &&
+        data.robloxAvatarUrl is string && data.robloxAvatarUrl.size() <= 600 &&
+        data.gamepassUrl is string && data.gamepassUrl.size() <= 500 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productNameSnapshot is string && data.productNameSnapshot.size() >= 2 && data.productNameSnapshot.size() <= 120 &&
+        data.productTypeSnapshot is string && data.productTypeSnapshot in ['username', 'gamepass', 'login'] &&
+        data.robuxAmountSnapshot is number && data.robuxAmountSnapshot >= 0 && data.robuxAmountSnapshot <= 10000000 &&
+        data.priceSnapshot is number && data.priceSnapshot > 0 && data.priceSnapshot <= 1000000000 &&
+        data.paymentStatus is string && data.paymentStatus in ['waiting_payment', 'proof_submitted', 'under_review', 'approved', 'rejected', 'expired'] &&
+        data.orderStatus is string && data.orderStatus in ['pending_payment', 'waiting_verification', 'paid', 'processing', 'completed', 'cancelled', 'rejected'] &&
+        data.paymentDeadline is string && data.paymentDeadline.size() <= 60 &&
+        data.proofSubmitted is bool &&
+        data.internalNotes is string && data.internalNotes.size() <= 2000 &&
+        data.publicNote is string && data.publicNote.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderTracker(data) {
+      return data.keys().hasAll([
+          'orderId', 'tokenHash', 'productNameSnapshot', 'productTypeSnapshot',
+          'robuxAmountSnapshot', 'priceSnapshot', 'robloxUsername', 'robloxDisplayName',
+          'robloxAvatarUrl', 'paymentStatus', 'orderStatus', 'paymentDeadline',
+          'proofSubmitted', 'publicNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'tokenHash', 'productNameSnapshot', 'productTypeSnapshot',
+          'robuxAmountSnapshot', 'priceSnapshot', 'robloxUsername', 'robloxDisplayName',
+          'robloxAvatarUrl', 'paymentStatus', 'orderStatus', 'paymentDeadline',
+          'proofSubmitted', 'publicNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 40 && data.orderId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.tokenHash is string && data.tokenHash.size() == 64 && data.tokenHash.matches('^[a-f0-9]+$') &&
+        data.productNameSnapshot is string && data.productNameSnapshot.size() >= 2 && data.productNameSnapshot.size() <= 120 &&
+        data.productTypeSnapshot is string && data.productTypeSnapshot in ['username', 'gamepass', 'login'] &&
+        data.robuxAmountSnapshot is number && data.robuxAmountSnapshot >= 0 && data.robuxAmountSnapshot <= 10000000 &&
+        data.priceSnapshot is number && data.priceSnapshot > 0 && data.priceSnapshot <= 1000000000 &&
+        data.robloxUsername is string && data.robloxUsername.size() >= 2 && data.robloxUsername.size() <= 40 &&
+        data.robloxDisplayName is string && data.robloxDisplayName.size() <= 60 &&
+        data.robloxAvatarUrl is string && data.robloxAvatarUrl.size() <= 600 &&
+        data.paymentStatus is string && data.paymentStatus in ['waiting_payment', 'proof_submitted', 'under_review', 'approved', 'rejected', 'expired'] &&
+        data.orderStatus is string && data.orderStatus in ['pending_payment', 'waiting_verification', 'paid', 'processing', 'completed', 'cancelled', 'rejected'] &&
+        data.paymentDeadline is string && data.paymentDeadline.size() <= 60 &&
+        data.proofSubmitted is bool &&
+        data.publicNote is string && data.publicNote.size() <= 500 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'orderId', 'tokenHash', 'userId', 'customerType', 'amount', 'proofUrl',
+          'hasProofBlob', 'proofNote', 'status', 'rejectionReason', 'verifiedBy',
+          'verifiedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'tokenHash', 'userId', 'customerType', 'amount', 'proofUrl',
+          'hasProofBlob', 'proofNote', 'status', 'rejectionReason', 'verifiedBy',
+          'verifiedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 40 && data.orderId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.tokenHash is string && data.tokenHash.size() <= 64 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.customerType is string && data.customerType in ['guest', 'registered'] &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+        data.proofUrl is string && data.proofUrl.size() <= 1000 &&
+        data.hasProofBlob is bool &&
+        data.proofNote is string && data.proofNote.size() <= 500 &&
+        data.status is string && data.status in ['waiting_payment', 'proof_submitted', 'under_review', 'approved', 'rejected', 'expired'] &&
+        data.rejectionReason is string && data.rejectionReason.size() <= 500 &&
+        data.verifiedBy is string && data.verifiedBy.size() <= 160 &&
+        data.verifiedAt is string && data.verifiedAt.size() <= 60 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentProof(data) {
+      return data.keys().hasAll(['orderId', 'tokenHash', 'userId', 'imageData', 'mimeType', 'createdAt']) &&
+        data.keys().hasOnly(['orderId', 'tokenHash', 'userId', 'imageData', 'mimeType', 'createdAt']) &&
+        data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 40 &&
+        data.tokenHash is string && data.tokenHash.size() <= 64 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.imageData is string && data.imageData.size() >= 10 && data.imageData.size() <= 600000 &&
+        data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasOnly([
+          'websiteName', 'tagline', 'heroHeadline', 'heroDescription', 'heroPill',
+          'logoUrl', 'faviconUrl', 'heroIllustrationUrl', 'primaryColor', 'accentColor',
+          'footerText', 'whatsappNumber', 'socialLinks', 'termsText', 'privacyText',
+          'qrisEnabled', 'qrisImageUrl', 'paymentInstructions', 'paymentValidityMinutes',
+          'updatedAt'
+        ]) &&
+        isOptionalString(data, 'websiteName', 80) &&
+        isOptionalString(data, 'tagline', 200) &&
+        isOptionalString(data, 'heroHeadline', 120) &&
+        isOptionalString(data, 'heroDescription', 400) &&
+        isOptionalString(data, 'heroPill', 120) &&
+        isOptionalString(data, 'logoUrl', 500000) &&
+        isOptionalString(data, 'faviconUrl', 200000) &&
+        isOptionalString(data, 'heroIllustrationUrl', 500000) &&
+        isOptionalString(data, 'primaryColor', 20) &&
+        isOptionalString(data, 'accentColor', 20) &&
+        isOptionalString(data, 'footerText', 200) &&
+        isOptionalString(data, 'whatsappNumber', 24) &&
+        (!('socialLinks' in data) || (data.socialLinks is map && data.socialLinks.size() <= 10)) &&
+        isOptionalString(data, 'termsText', 4000) &&
+        isOptionalString(data, 'privacyText', 4000) &&
+        (!('qrisEnabled' in data) || data.qrisEnabled is bool) &&
+        isOptionalString(data, 'qrisImageUrl', 600000) &&
+        isOptionalString(data, 'paymentInstructions', 2000) &&
+        (!('paymentValidityMinutes' in data) || (data.paymentValidityMinutes is number && data.paymentValidityMinutes >= 5 && data.paymentValidityMinutes <= 10080)) &&
+        'updatedAt' in data && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteContent(data) {
+      return data.keys().hasAll(['title', 'isActive', 'displayOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'subtitle', 'imageUrl', 'linkUrl', 'isActive', 'displayOrder', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        isOptionalString(data, 'subtitle', 300) &&
+        isOptionalString(data, 'imageUrl', 500000) &&
+        isOptionalString(data, 'linkUrl', 300) &&
+        data.isActive is bool &&
+        data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'orderId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isOptionalString(data, 'orderId', 40) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.type is string && data.type in ['info', 'success', 'warning', 'error'] &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt']) &&
+        data.actorUid is string && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() <= 160 &&
+        data.actorRole is string && data.actorRole in ['admin', 'superadmin'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 60 &&
+        data.entityId is string && data.entityId.size() <= 128 &&
+        data.details is string && data.details.size() <= 1000 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Users (PII strictly isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'whatsapp', 'robloxUsername', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    // Admin roles (only SuperAdmin can write; self-escalation impossible)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isSignedIn() && request.auth.uid == adminId));
+      allow list: if isAdmin();
+      allow create: if isSuperAdmin() && isValidId(adminId) &&
+        isValidAdminMember(incoming(), adminId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(adminId) &&
+        isValidAdminMember(incoming(), adminId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'permissions', 'isActive', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(adminId) && adminId != request.auth.uid;
+    }
+
+    // Categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isAdmin() && isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'displayOrder', 'isActive', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Products (EMPTY by default; only active products visible publicly)
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isAdmin() && isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'imageUrl', 'robuxAmount', 'price',
+          'categoryId', 'categoryName', 'productType', 'terms',
+          'isActive', 'isFeatured', 'displayOrder', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Product Cost Prices (strictly Admin / Super Admin only; never exposed publicly)
+    function isValidProductCost(data) {
+      return data.keys().hasAll(['costPrice', 'updatedAt']) &&
+        data.keys().hasOnly(['costPrice', 'updatedAt']) &&
+        data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 1000000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    match /product_costs/{productId} {
+      allow get: if isAdmin() && isValidId(productId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(productId) &&
+        isValidProductCost(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(productId) &&
+        isValidProductCost(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['costPrice', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Orders (strict server-side price & product verification via get())
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() || (isSignedIn() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(orderId) &&
+        incoming().orderId == orderId &&
+        isValidOrder(incoming()) &&
+        incoming().paymentStatus == 'waiting_payment' &&
+        incoming().orderStatus == 'pending_payment' &&
+        incoming().proofSubmitted == false &&
+        incoming().internalNotes == '' &&
+        incoming().publicNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().customerType == 'guest' &&
+            incoming().userId == '' &&
+            incoming().guestTokenHash.size() == 64 &&
+            incoming().guestTokenHash.matches('^[a-f0-9]+$') &&
+            existsAfter(/databases/$(database)/documents/order_trackers/$(incoming().guestTokenHash))
+          ) || (
+            incoming().customerType == 'registered' &&
+            isSignedIn() &&
+            incoming().userId == request.auth.uid &&
+            (
+              incoming().guestTokenHash == '' ||
+              (
+                incoming().guestTokenHash.size() == 64 &&
+                incoming().guestTokenHash.matches('^[a-f0-9]+$') &&
+                existsAfter(/databases/$(database)/documents/order_trackers/$(incoming().guestTokenHash))
+              )
+            )
+          )
+        ) &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId)) &&
+        get(/databases/$(database)/documents/products/$(incoming().productId)).data.isActive == true &&
+        incoming().priceSnapshot == get(/databases/$(database)/documents/products/$(incoming().productId)).data.price &&
+        incoming().robuxAmountSnapshot == get(/databases/$(database)/documents/products/$(incoming().productId)).data.robuxAmount &&
+        incoming().productNameSnapshot == get(/databases/$(database)/documents/products/$(incoming().productId)).data.name &&
+        incoming().productTypeSnapshot == get(/databases/$(database)/documents/products/$(incoming().productId)).data.productType;
+
+      allow update: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().guestTokenHash == existing().guestTokenHash &&
+        incoming().customerType == existing().customerType &&
+        incoming().userId == existing().userId &&
+        incoming().productId == existing().productId &&
+        incoming().productNameSnapshot == existing().productNameSnapshot &&
+        incoming().productTypeSnapshot == existing().productTypeSnapshot &&
+        incoming().robuxAmountSnapshot == existing().robuxAmountSnapshot &&
+        incoming().priceSnapshot == existing().priceSnapshot &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'orderStatus', 'internalNotes', 'publicNote', 'updatedAt'])
+          ) || (
+            isSignedIn() &&
+            existing().userId == request.auth.uid &&
+            existing().paymentStatus in ['waiting_payment', 'rejected'] &&
+            existing().orderStatus in ['pending_payment', 'rejected'] &&
+            incoming().paymentStatus == 'proof_submitted' &&
+            incoming().orderStatus == 'waiting_verification' &&
+            incoming().proofSubmitted == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'orderStatus', 'proofSubmitted', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(orderId);
+    }
+
+    // Order Trackers (non-PII snapshot keyed by 64-char SHA-256 tokenHash)
+    match /order_trackers/{tokenHash} {
+      allow get: if isValidId(tokenHash) && tokenHash.size() == 64 && tokenHash.matches('^[a-f0-9]+$');
+      allow list: if false;
+      allow create: if isValidId(tokenHash) &&
+        tokenHash.size() == 64 &&
+        tokenHash.matches('^[a-f0-9]+$') &&
+        isValidOrderTracker(incoming()) &&
+        incoming().tokenHash == tokenHash &&
+        incoming().paymentStatus == 'waiting_payment' &&
+        incoming().orderStatus == 'pending_payment' &&
+        incoming().proofSubmitted == false &&
+        incoming().publicNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+        getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.guestTokenHash == tokenHash &&
+        getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.priceSnapshot == incoming().priceSnapshot &&
+        getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.robuxAmountSnapshot == incoming().robuxAmountSnapshot;
+
+      allow update: if isValidId(tokenHash) &&
+        tokenHash.size() == 64 &&
+        isValidOrderTracker(incoming()) &&
+        incoming().tokenHash == existing().tokenHash &&
+        incoming().orderId == existing().orderId &&
+        incoming().priceSnapshot == existing().priceSnapshot &&
+        incoming().robuxAmountSnapshot == existing().robuxAmountSnapshot &&
+        incoming().productNameSnapshot == existing().productNameSnapshot &&
+        incoming().productTypeSnapshot == existing().productTypeSnapshot &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'orderStatus', 'proofSubmitted', 'publicNote', 'updatedAt'])
+          ) || (
+            existing().paymentStatus in ['waiting_payment', 'rejected'] &&
+            existing().orderStatus in ['pending_payment', 'rejected'] &&
+            incoming().paymentStatus == 'proof_submitted' &&
+            incoming().orderStatus == 'waiting_verification' &&
+            incoming().proofSubmitted == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'orderStatus', 'proofSubmitted', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(tokenHash);
+    }
+
+    // Payments (only admin can approve/reject)
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().status == 'proof_submitted' &&
+        incoming().rejectionReason == '' &&
+        incoming().verifiedBy == '' &&
+        incoming().verifiedAt == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().customerType == 'guest' &&
+            incoming().userId == '' &&
+            incoming().tokenHash.size() == 64 &&
+            incoming().tokenHash.matches('^[a-f0-9]+$') &&
+            exists(/databases/$(database)/documents/order_trackers/$(incoming().tokenHash)) &&
+            get(/databases/$(database)/documents/order_trackers/$(incoming().tokenHash)).data.orderId == incoming().orderId &&
+            get(/databases/$(database)/documents/order_trackers/$(incoming().tokenHash)).data.priceSnapshot == incoming().amount
+          ) || (
+            incoming().customerType == 'registered' &&
+            isSignedIn() &&
+            incoming().userId == request.auth.uid &&
+            exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid &&
+            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.priceSnapshot == incoming().amount
+          )
+        );
+      allow update: if isAdmin() && isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().tokenHash == existing().tokenHash &&
+        incoming().userId == existing().userId &&
+        incoming().customerType == existing().customerType &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'verifiedBy', 'verifiedAt', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(paymentId);
+    }
+
+    // Payment Proofs (compressed blob fallback, protected read)
+    match /payment_proofs/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(paymentId) &&
+        isValidPaymentProof(incoming()) &&
+        incoming().createdAt == request.time &&
+        (
+          (
+            incoming().userId == '' &&
+            incoming().tokenHash.size() == 64 &&
+            incoming().tokenHash.matches('^[a-f0-9]+$') &&
+            exists(/databases/$(database)/documents/order_trackers/$(incoming().tokenHash)) &&
+            get(/databases/$(database)/documents/order_trackers/$(incoming().tokenHash)).data.orderId == incoming().orderId
+          ) || (
+            isSignedIn() && incoming().userId == request.auth.uid &&
+            exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+            get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid
+          )
+        );
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidId(paymentId);
+    }
+
+    // Global Settings (site & payment public read; admin write)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId in ['site', 'payment'] || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(settingId) &&
+        isValidSetting(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(settingId) &&
+        isValidSetting(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(settingId);
+    }
+
+    // Site Content (homepage banners)
+    match /site_content/{contentId} {
+      allow get: if isValidId(contentId) && (existing().isActive == true || isAdmin());
+      allow list: if existing().isActive == true || isAdmin();
+      allow create: if isAdmin() && isValidId(contentId) &&
+        isValidSiteContent(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(contentId) &&
+        isValidSiteContent(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'imageUrl', 'linkUrl', 'isActive', 'displayOrder', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(contentId);
+    }
+
+    // Customer Notifications
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      allow create: if isAdmin() && isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(notificationId) &&
+        isValidNotification(incoming()) &&
+        existing().userId == request.auth.uid &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    // Immutable Activity Logs
+    match /activity_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) &&
+        isValidActivityLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

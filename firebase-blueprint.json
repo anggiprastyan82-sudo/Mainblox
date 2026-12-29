@@ -1,0 +1,312 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pelanggan terdaftar MAINBLOX.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "robloxUsername": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Daftar admin dan super admin MAINBLOX.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "superadmin"] },
+        "permissions": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "permissions", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Kategori produk Robux.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "displayOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "displayOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Produk Robux yang dikelola admin. Default draft (isActive: false).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 500000 },
+        "robuxAmount": { "type": "number" },
+        "price": { "type": "number" },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 80 },
+        "productType": { "type": "string", "enum": ["username", "gamepass", "login"] },
+        "terms": { "type": "string", "maxLength": 2000 },
+        "isActive": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "robuxAmount", "price", "productType", "isActive", "isFeatured", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "ProductCost": {
+      "title": "ProductCost",
+      "description": "Harga modal produk yang hanya dapat dibaca dan diubah oleh Admin/Super Admin.",
+      "type": "object",
+      "properties": {
+        "costPrice": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["costPrice", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pesanan pelanggan (tamu maupun terdaftar) dengan snapshot harga.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestTokenHash": { "type": "string", "maxLength": 128 },
+        "customerType": { "type": "string", "enum": ["guest", "registered"] },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "robloxUsername": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "robloxDisplayName": { "type": "string", "maxLength": 60 },
+        "robloxUserId": { "type": "string", "maxLength": 40 },
+        "robloxAvatarUrl": { "type": "string", "maxLength": 600 },
+        "gamepassUrl": { "type": "string", "maxLength": 500 },
+        "productId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productNameSnapshot": { "type": "string", "maxLength": 120 },
+        "productTypeSnapshot": { "type": "string", "enum": ["username", "gamepass", "login"] },
+        "robuxAmountSnapshot": { "type": "number" },
+        "priceSnapshot": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["waiting_payment", "proof_submitted", "under_review", "approved", "rejected", "expired"] },
+        "orderStatus": { "type": "string", "enum": ["pending_payment", "waiting_verification", "paid", "processing", "completed", "cancelled", "rejected"] },
+        "paymentDeadline": { "type": "string", "maxLength": 60 },
+        "proofSubmitted": { "type": "boolean" },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "publicNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "customerType", "whatsapp", "robloxUsername", "productId",
+        "productNameSnapshot", "productTypeSnapshot", "robuxAmountSnapshot",
+        "priceSnapshot", "paymentStatus", "orderStatus", "proofSubmitted",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "OrderTracker": {
+      "title": "OrderTracker",
+      "description": "Snapshot pelacakan pesanan tanpa PII, diindeks dengan SHA-256 tokenHash untuk akses tamu aman.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "productNameSnapshot": { "type": "string", "maxLength": 120 },
+        "productTypeSnapshot": { "type": "string", "enum": ["username", "gamepass", "login"] },
+        "robuxAmountSnapshot": { "type": "number" },
+        "priceSnapshot": { "type": "number" },
+        "robloxUsername": { "type": "string", "maxLength": 40 },
+        "robloxDisplayName": { "type": "string", "maxLength": 60 },
+        "robloxAvatarUrl": { "type": "string", "maxLength": 600 },
+        "paymentStatus": { "type": "string", "enum": ["waiting_payment", "proof_submitted", "under_review", "approved", "rejected", "expired"] },
+        "orderStatus": { "type": "string", "enum": ["pending_payment", "waiting_verification", "paid", "processing", "completed", "cancelled", "rejected"] },
+        "paymentDeadline": { "type": "string", "maxLength": 60 },
+        "proofSubmitted": { "type": "boolean" },
+        "publicNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "tokenHash", "productNameSnapshot", "productTypeSnapshot",
+        "robuxAmountSnapshot", "priceSnapshot", "robloxUsername",
+        "paymentStatus", "orderStatus", "proofSubmitted", "createdAt", "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Data pembayaran QRIS dan status verifikasi admin.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenHash": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerType": { "type": "string", "enum": ["guest", "registered"] },
+        "amount": { "type": "number" },
+        "proofUrl": { "type": "string", "maxLength": 1000 },
+        "hasProofBlob": { "type": "boolean" },
+        "proofNote": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["waiting_payment", "proof_submitted", "under_review", "approved", "rejected", "expired"] },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "verifiedBy": { "type": "string", "maxLength": 160 },
+        "verifiedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "customerType", "amount", "hasProofBlob", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentProof": {
+      "title": "PaymentProof",
+      "description": "Gambar bukti transfer QRIS terkompresi (fallback jika Storage tidak aktif).",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenHash": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "imageData": { "type": "string", "maxLength": 600000 },
+        "mimeType": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "imageData", "mimeType", "createdAt"]
+    },
+    "SiteSetting": {
+      "title": "SiteSetting",
+      "description": "Pengaturan global website dan QRIS.",
+      "type": "object",
+      "properties": {
+        "websiteName": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "heroHeadline": { "type": "string", "maxLength": 120 },
+        "heroDescription": { "type": "string", "maxLength": 400 },
+        "heroPill": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 500000 },
+        "faviconUrl": { "type": "string", "maxLength": 200000 },
+        "heroIllustrationUrl": { "type": "string", "maxLength": 500000 },
+        "primaryColor": { "type": "string", "maxLength": 20 },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "footerText": { "type": "string", "maxLength": 200 },
+        "whatsappNumber": { "type": "string", "maxLength": 24 },
+        "socialLinks": { "type": "object" },
+        "termsText": { "type": "string", "maxLength": 4000 },
+        "privacyText": { "type": "string", "maxLength": 4000 },
+        "qrisEnabled": { "type": "boolean" },
+        "qrisImageUrl": { "type": "string", "maxLength": 600000 },
+        "paymentInstructions": { "type": "string", "maxLength": 2000 },
+        "paymentValidityMinutes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "Banner homepage dan pengumuman.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "imageUrl": { "type": "string", "maxLength": 500000 },
+        "linkUrl": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "isActive", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Notifikasi untuk pelanggan terdaftar.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "type", "isRead", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Log audit aktivitas admin yang tidak dapat diubah.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "enum": ["admin", "superadmin"] },
+        "action": { "type": "string", "maxLength": 120 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna terdaftar (PII terisolasi)."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Daftar role admin dan superadmin."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Kategori produk."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Katalog produk Robux."
+    },
+    "/product_costs/{productId}": {
+      "schema": { "$ref": "#/entities/ProductCost" },
+      "description": "Harga modal produk (khusus Admin/Super Admin, terpisah dari dokumen publik)."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Pesanan pelanggan tamu dan terdaftar."
+    },
+    "/order_trackers/{tokenHash}": {
+      "schema": { "$ref": "#/entities/OrderTracker" },
+      "description": "Pelacakan pesanan tamu berbasis hash token SHA-256 tanpa PII."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Bukti dan verifikasi pembayaran QRIS."
+    },
+    "/payment_proofs/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentProof" },
+      "description": "Blob gambar bukti transfer QRIS terkompresi."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSetting" },
+      "description": "Pengaturan website dan konfigurasi QRIS."
+    },
+    "/site_content/{contentId}": {
+      "schema": { "$ref": "#/entities/SiteContent" },
+      "description": "Banner dan konten dinamis homepage."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Notifikasi pesanan pelanggan terdaftar."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Catatan audit aktivitas admin yang immutable."
+    }
+  }
+}
