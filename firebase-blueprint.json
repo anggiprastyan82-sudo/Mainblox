@@ -253,6 +253,45 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "details", "createdAt"]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "Sesi live chat Customer Service dengan ID kapabilitas acak 64-hex.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "orderId": { "type": "string", "maxLength": 40 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "lastMessage": { "type": "string", "maxLength": 200 },
+        "lastMessageSender": { "type": "string", "enum": ["customer", "admin"] },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "adminUnreadCount": { "type": "number" },
+        "customerUnreadCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId", "customerName", "whatsapp", "orderId", "userId", "status",
+        "lastMessage", "lastMessageSender", "lastMessageAt",
+        "adminUnreadCount", "customerUnreadCount", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Pesan dalam sesi live chat MAINBLOX.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]+$" },
+        "sender": { "type": "string", "enum": ["customer", "admin"] },
+        "message": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 600000 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "readStatus": { "type": "string", "enum": ["sent", "read"] }
+      },
+      "required": ["sessionId", "sender", "message", "imageUrl", "timestamp", "readStatus"]
     }
   },
   "firestore": {
@@ -294,7 +333,7 @@
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteSetting" },
-      "description": "Pengaturan website dan konfigurasi QRIS."
+      "description": "Pengaturan website, konfigurasi QRIS, dan status online/offline live chat."
     },
     "/site_content/{contentId}": {
       "schema": { "$ref": "#/entities/SiteContent" },
@@ -307,6 +346,14 @@
     "/activity_logs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLog" },
       "description": "Catatan audit aktivitas admin yang immutable."
+    },
+    "/chat_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "Sesi percakapan Live Chat Customer Service yang terisolasi per pengunjung."
+    },
+    "/chat_sessions/{sessionId}/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Daftar pesan realtime pada sesi live chat."
     }
   }
 }

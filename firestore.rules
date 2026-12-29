@@ -233,6 +233,7 @@ service cloud.firestore {
           'logoUrl', 'faviconUrl', 'heroIllustrationUrl', 'primaryColor', 'accentColor',
           'footerText', 'whatsappNumber', 'socialLinks', 'termsText', 'privacyText',
           'qrisEnabled', 'qrisImageUrl', 'paymentInstructions', 'paymentValidityMinutes',
+          'adminOnline', 'chatGreeting', 'chatOfflineMessage',
           'updatedAt'
         ]) &&
         isOptionalString(data, 'websiteName', 80) &&
@@ -254,6 +255,9 @@ service cloud.firestore {
         isOptionalString(data, 'qrisImageUrl', 600000) &&
         isOptionalString(data, 'paymentInstructions', 2000) &&
         (!('paymentValidityMinutes' in data) || (data.paymentValidityMinutes is number && data.paymentValidityMinutes >= 5 && data.paymentValidityMinutes <= 10080)) &&
+        (!('adminOnline' in data) || data.adminOnline is bool) &&
+        isOptionalString(data, 'chatGreeting', 300) &&
+        isOptionalString(data, 'chatOfflineMessage', 300) &&
         'updatedAt' in data && data.updatedAt is timestamp;
     }
 
@@ -293,6 +297,56 @@ service cloud.firestore {
         data.entityId is string && data.entityId.size() <= 128 &&
         data.details is string && data.details.size() <= 1000 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidChatSessionId(sessionId) {
+      return sessionId is string && sessionId.size() == 64 && sessionId.matches('^[a-f0-9]+$');
+    }
+
+    function isValidChatImageUrl(url) {
+      return url is string && (
+        url == '' ||
+        (url.size() <= 1500 && url.matches('^https://.*')) ||
+        (url.size() <= 600000 && url.matches('^data:image/(jpeg|png|webp);base64,.*'))
+      );
+    }
+
+    function isValidChatSession(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'customerName', 'whatsapp', 'orderId', 'userId', 'status',
+          'lastMessage', 'lastMessageSender', 'lastMessageAt',
+          'adminUnreadCount', 'customerUnreadCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sessionId', 'customerName', 'whatsapp', 'orderId', 'userId', 'status',
+          'lastMessage', 'lastMessageSender', 'lastMessageAt',
+          'adminUnreadCount', 'customerUnreadCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.sessionId is string && data.sessionId == sessionId && isValidChatSessionId(data.sessionId) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 60 &&
+        data.whatsapp is string && data.whatsapp.size() <= 24 &&
+        data.orderId is string && data.orderId.size() <= 40 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.status is string && data.status in ['open', 'closed'] &&
+        data.lastMessage is string && data.lastMessage.size() <= 200 &&
+        data.lastMessageSender is string && data.lastMessageSender in ['customer', 'admin'] &&
+        data.lastMessageAt is timestamp &&
+        data.adminUnreadCount is number && data.adminUnreadCount >= 0 && data.adminUnreadCount <= 100000 &&
+        data.customerUnreadCount is number && data.customerUnreadCount >= 0 && data.customerUnreadCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'sender', 'message', 'imageUrl', 'timestamp', 'readStatus']) &&
+        data.keys().hasOnly(['sessionId', 'sender', 'message', 'imageUrl', 'timestamp', 'readStatus']) &&
+        data.sessionId is string && data.sessionId == sessionId && isValidChatSessionId(data.sessionId) &&
+        data.sender is string && data.sender in ['customer', 'admin'] &&
+        data.message is string && data.message.size() <= 2000 &&
+        isValidChatImageUrl(data.imageUrl) &&
+        (data.message.size() > 0 || data.imageUrl.size() > 0) &&
+        data.timestamp is timestamp &&
+        data.readStatus is string && data.readStatus in ['sent', 'read'];
     }
 
     // --- Collection Rules ---
@@ -578,9 +632,9 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(paymentId);
     }
 
-    // Global Settings (site & payment public read; admin write)
+    // Global Settings (site, payment, and chat status public read; admin write)
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && (settingId in ['site', 'payment'] || isAdmin());
+      allow get: if isValidId(settingId) && (settingId in ['site', 'payment', 'chat'] || isAdmin());
       allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(settingId) &&
         isValidSetting(incoming()) &&
@@ -633,6 +687,87 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if false;
+    }
+
+    // Live Chat Sessions (capability-isolated via 64-char random hex sessionId; only admin can list all)
+    match /chat_sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (isAdmin() || isValidChatSessionId(sessionId));
+      allow list: if isAdmin();
+      allow create: if isValidChatSessionId(sessionId) &&
+        isValidChatSession(incoming(), sessionId) &&
+        incoming().status == 'open' &&
+        incoming().lastMessageSender == 'customer' &&
+        incoming().customerUnreadCount == 0 &&
+        incoming().adminUnreadCount <= 1 &&
+        (incoming().userId == '' || (isSignedIn() && incoming().userId == request.auth.uid)) &&
+        incoming().lastMessageAt == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidChatSessionId(sessionId) &&
+        isValidChatSession(incoming(), sessionId) &&
+        incoming().sessionId == existing().sessionId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'lastMessage', 'lastMessageSender', 'lastMessageAt',
+              'adminUnreadCount', 'customerUnreadCount', 'updatedAt'
+            ])
+          ) || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'whatsapp', 'orderId', 'status', 'lastMessage',
+              'lastMessageSender', 'lastMessageAt', 'adminUnreadCount',
+              'customerUnreadCount', 'updatedAt'
+            ]) &&
+            incoming().status == 'open' &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['customerUnreadCount', 'updatedAt']) &&
+                incoming().customerUnreadCount == 0
+              ) || (
+                incoming().lastMessageSender == 'customer' &&
+                incoming().adminUnreadCount >= existing().adminUnreadCount &&
+                incoming().adminUnreadCount <= existing().adminUnreadCount + 1
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(sessionId);
+
+      // Live Chat Messages subcollection (strictly scoped under parent unguessable sessionId)
+      match /chat_messages/{messageId} {
+        allow get: if isValidId(messageId) && (isAdmin() || isValidChatSessionId(sessionId));
+        allow list: if isAdmin() || isValidChatSessionId(sessionId);
+        allow create: if isValidId(messageId) &&
+          isValidChatSessionId(sessionId) &&
+          isValidChatMessage(incoming(), sessionId) &&
+          incoming().readStatus == 'sent' &&
+          incoming().timestamp == request.time &&
+          existsAfter(/databases/$(database)/documents/chat_sessions/$(sessionId)) &&
+          (
+            (isAdmin() && incoming().sender == 'admin') ||
+            (incoming().sender == 'customer')
+          );
+        allow update: if isValidId(messageId) &&
+          isValidChatSessionId(sessionId) &&
+          isValidChatMessage(incoming(), sessionId) &&
+          incoming().sessionId == existing().sessionId &&
+          incoming().sender == existing().sender &&
+          incoming().message == existing().message &&
+          incoming().imageUrl == existing().imageUrl &&
+          incoming().timestamp == existing().timestamp &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['readStatus']) &&
+          existing().readStatus == 'sent' &&
+          incoming().readStatus == 'read' &&
+          (
+            (isAdmin() && existing().sender == 'customer') ||
+            (existing().sender == 'admin')
+          );
+        allow delete: if isAdmin() && isValidId(messageId);
+      }
     }
   }
 }

@@ -15,6 +15,7 @@ import { useStore } from '../context/StoreContext';
 import { buildWhatsAppLink, isValidSafeUrl } from '../lib/format';
 import type { AppRoute } from '../types';
 import { MainbloxLogo } from './MainbloxArtwork';
+import { LiveChatWidget } from './LiveChatWidget';
 
 interface LayoutProps {
   route: AppRoute;
@@ -384,6 +385,9 @@ export function Layout({ route, navigate, onQuickSearch, children }: LayoutProps
           );
         })}
       </nav>
+
+      {/* Floating Customer Service Live Chat */}
+      <LiveChatWidget />
     </div>
   );
 }

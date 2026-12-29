@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { collection, getDocs, limit, query } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import {
   Activity,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  MessageCircle,
   Package,
   Settings,
   ShieldAlert,
@@ -27,6 +28,8 @@ import type {
   AdminTab,
   AppRoute,
   Category,
+  ChatSession,
+  ChatSettings,
   OrderRecord,
   PaymentRecord,
   Product,
@@ -35,6 +38,7 @@ import type {
 } from '../../types';
 import { MainbloxLogo } from '../../components/MainbloxArtwork';
 import { AdminCategories } from './AdminCategories';
+import { AdminLiveChat } from './AdminLiveChat';
 import { AdminOrders } from './AdminOrders';
 import { AdminOverview } from './AdminOverview';
 import { AdminProducts } from './AdminProducts';
@@ -68,6 +72,12 @@ export function AdminDashboard({ initialTab = 'overview', navigate }: AdminDashb
   const [banners, setBanners] = useState<SiteBanner[]>([]);
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [admins, setAdmins] = useState<AdminMember[]>([]);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [chatSettings, setChatSettings] = useState<ChatSettings>({
+    adminOnline: true,
+    chatGreeting: 'Halo! Ada yang bisa kami bantu seputar top-up Robux atau pesananmu?',
+    chatOfflineMessage: 'Admin sedang offline. Silakan tinggalkan pesan, kami akan segera membalas!',
+  });
 
   const loadAll = useCallback(async () => {
     if (!authReady || !isAdmin) return;
@@ -143,6 +153,40 @@ export function AdminDashboard({ initialTab = 'overview', navigate }: AdminDashb
     void loadAll();
   }, [loadAll]);
 
+  // Real-time listeners for incoming live chat sessions & online/offline status
+  useEffect(() => {
+    if (!authReady || !isAdmin) return;
+    const unsubSessions = onSnapshot(
+      query(collection(db, 'chat_sessions'), orderBy('updatedAt', 'desc'), limit(100)),
+      (snap) => {
+        const list: ChatSession[] = [];
+        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as Omit<ChatSession, 'id'>) }));
+        setChatSessions(list);
+      },
+      (err) => {
+        console.warn('Gagal memantau sesi live chat:', err);
+      },
+    );
+    const unsubChatSettings = onSnapshot(
+      doc(db, 'settings', 'chat'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<ChatSettings>;
+          setChatSettings((prev) => ({
+            adminOnline: typeof data.adminOnline === 'boolean' ? data.adminOnline : prev.adminOnline,
+            chatGreeting: data.chatGreeting || prev.chatGreeting,
+            chatOfflineMessage: data.chatOfflineMessage || prev.chatOfflineMessage,
+          }));
+        }
+      },
+      () => {},
+    );
+    return () => {
+      unsubSessions();
+      unsubChatSettings();
+    };
+  }, [authReady, isAdmin]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F6FBF7] flex items-center justify-center">
@@ -181,12 +225,20 @@ export function AdminDashboard({ initialTab = 'overview', navigate }: AdminDashb
     );
   }
 
-  const sidebarItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  const totalChatUnread = chatSessions.reduce((acc, s) => acc + (s.adminUnreadCount || 0), 0);
+
+  const sidebarItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'products', label: 'Products', icon: Package },
     { id: 'categories', label: 'Categories', icon: FolderTree },
     { id: 'orders', label: 'Orders', icon: ShoppingBag },
     { id: 'payments', label: 'Payments', icon: CreditCard },
+    { id: 'livechat', label: 'Live Chat', icon: MessageCircle, badge: totalChatUnread },
     { id: 'customers', label: 'Customers', icon: Users },
     { id: 'banners', label: 'Homepage Banners', icon: ImageIcon },
     { id: 'settings', label: 'Website Settings', icon: Settings },
@@ -227,7 +279,12 @@ export function AdminDashboard({ initialTab = 'overview', navigate }: AdminDashb
               }`}
             >
               <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#F9DC3B]' : 'text-[#15B853]'}`} />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate flex-1">{item.label}</span>
+              {Boolean(item.badge && item.badge > 0) && (
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">
+                  {item.badge! > 99 ? '99+' : item.badge}
+                </span>
+              )}
             </button>
           );
         })}
@@ -321,6 +378,8 @@ export function AdminDashboard({ initialTab = 'overview', navigate }: AdminDashb
             <AdminOrders mode="orders" orders={orders} payments={payments} onRefresh={loadAll} />
           ) : tab === 'payments' ? (
             <AdminOrders mode="payments" orders={orders} payments={payments} onRefresh={loadAll} />
+          ) : tab === 'livechat' ? (
+            <AdminLiveChat sessions={chatSessions} chatSettings={chatSettings} />
           ) : tab === 'customers' ? (
             <AdminCustomers customers={customers} />
           ) : tab === 'banners' ? (

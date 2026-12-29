@@ -227,12 +227,47 @@ export type AppRoute =
   | { page: 'privacy' }
   | { page: 'admin'; tab?: AdminTab };
 
+export interface ChatSession {
+  id: string;
+  sessionId: string;
+  customerName: string;
+  whatsapp: string;
+  orderId: string;
+  userId: string;
+  status: 'open' | 'closed';
+  lastMessage: string;
+  lastMessageSender: 'customer' | 'admin';
+  lastMessageAt: Timestamp | null;
+  adminUnreadCount: number;
+  customerUnreadCount: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  sessionId: string;
+  sender: 'customer' | 'admin';
+  message: string;
+  imageUrl: string;
+  timestamp: Timestamp | null;
+  readStatus: 'sent' | 'read';
+}
+
+export interface ChatSettings {
+  adminOnline: boolean;
+  chatGreeting?: string;
+  chatOfflineMessage?: string;
+  updatedAt?: Timestamp | null;
+}
+
 export type AdminTab =
   | 'overview'
   | 'products'
   | 'categories'
   | 'orders'
   | 'payments'
+  | 'livechat'
   | 'customers'
   | 'banners'
   | 'settings'

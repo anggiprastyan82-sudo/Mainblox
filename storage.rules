@@ -33,5 +33,15 @@ service firebase.storage {
       allow write: if request.resource.size < 5 * 1024 * 1024 &&
         request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
+
+    // Live chat images (scoped by unguessable 64-hex sessionId; JPG/PNG/WebP max 5MB)
+    match /chat_images/{sessionId}/{fileName} {
+      allow read: if sessionId.matches('^[a-f0-9]{64}$') ||
+        (request.auth != null && request.auth.token.email_verified == true);
+      allow write: if sessionId.matches('^[a-f0-9]{64}$') &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow delete: if request.auth != null && request.auth.token.email_verified == true;
+    }
   }
 }
