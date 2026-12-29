@@ -12,7 +12,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL);
+const IS_PROD = process.env.NODE_ENV === 'production' || IS_VERCEL;
+const RUNTIME_ENV = IS_PROD ? 'production' : (process.env.NODE_ENV || 'development');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -23,6 +25,23 @@ app.use(express.json({ limit: '512kb' }));
 app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Safe request diagnostic logging for API routes (never logs bodies, headers, tokens, or passwords)
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (!req.path.startsWith('/api')) {
+    return next();
+  }
+  const startedAt = Date.now();
+  const safePath = req.path;
+  console.info(`[API_REQ] method=${req.method} endpoint=${safePath}`);
+  res.on('finish', () => {
+    const durationMs = Date.now() - startedAt;
+    console.info(
+      `[API_RES] method=${req.method} endpoint=${safePath} status=${res.statusCode} durationMs=${durationMs}`,
+    );
+  });
   next();
 });
 
@@ -92,8 +111,69 @@ function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 8000): 
   return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
+  const cause = (err as { cause?: unknown }).cause;
+  return cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError');
+}
+
+async function fetchRobloxAvatarWithRetry(userId: number, maxAttempts = 2): Promise<string> {
+  const thumbUrl = `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${encodeURIComponent(String(userId))}&size=150x150&format=Png&isCircular=false`;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const thumbResp = await fetchWithTimeout(
+        thumbUrl,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'MAINBLOX-Topup-Platform/1.0',
+          },
+        },
+        6000,
+      );
+      if (thumbResp.ok) {
+        const thumbJson = (await thumbResp.json()) as {
+          data?: Array<{ imageUrl?: string; state?: string }>;
+        };
+        const item = Array.isArray(thumbJson.data) ? thumbJson.data[0] : undefined;
+        const imageUrl = item?.imageUrl || '';
+        if (imageUrl.startsWith('https://')) {
+          return imageUrl;
+        }
+        if (item?.state === 'Pending' && attempt < maxAttempts) {
+          console.info(`[ROBLOX_AVATAR] state=Pending attempt=${attempt}/${maxAttempts} retrying`);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          continue;
+        }
+        return '';
+      }
+      console.warn(`[ROBLOX_AVATAR] status=${thumbResp.status} attempt=${attempt}/${maxAttempts}`);
+      if ((thumbResp.status >= 500 || thumbResp.status === 429) && attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+      return '';
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : 'UnknownError';
+      console.warn(`[ROBLOX_AVATAR_ERROR] name=${errName} attempt=${attempt}/${maxAttempts}`);
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        continue;
+      }
+    }
+  }
+  return '';
+}
+
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, service: 'MAINBLOX API' });
+  res.json({
+    status: 'ok',
+    service: 'MAINBLOX',
+    backend: 'express',
+    environment: RUNTIME_ENV,
+  });
 });
 
 // Server-side Roblox username lookup using official public Roblox endpoints
@@ -135,6 +215,7 @@ app.post('/api/roblox/lookup', robloxLookupLimiter, async (req: Request, res: Re
     );
 
     if (userResp.status === 429) {
+      console.warn('[ROBLOX_LOOKUP] Roblox API rate limited (429)');
       return res.status(429).json({
         verified: false,
         code: 'ROBLOX_RATE_LIMIT',
@@ -143,6 +224,7 @@ app.post('/api/roblox/lookup', robloxLookupLimiter, async (req: Request, res: Re
     }
 
     if (!userResp.ok) {
+      console.error(`[ROBLOX_LOOKUP] Unexpected Roblox API status=${userResp.status}`);
       return res.status(502).json({
         verified: false,
         code: 'ROBLOX_API_ERROR',
@@ -150,7 +232,7 @@ app.post('/api/roblox/lookup', robloxLookupLimiter, async (req: Request, res: Re
       });
     }
 
-    const userJson = (await userResp.json()) as {
+    let userJson: {
       data?: Array<{
         requestedUsername: string;
         hasVerifiedBadge: boolean;
@@ -159,9 +241,28 @@ app.post('/api/roblox/lookup', robloxLookupLimiter, async (req: Request, res: Re
         displayName: string;
       }>;
     };
+    try {
+      userJson = (await userResp.json()) as typeof userJson;
+    } catch {
+      console.error('[ROBLOX_LOOKUP] Invalid JSON received from Roblox API');
+      return res.status(502).json({
+        verified: false,
+        code: 'ROBLOX_INVALID_RESPONSE',
+        error: 'Respons server Roblox tidak dapat dibaca. Silakan coba lagi.',
+      });
+    }
 
-    const match = userJson.data?.[0];
-    if (!match || !match.id) {
+    if (!userJson || !Array.isArray(userJson.data)) {
+      console.error('[ROBLOX_LOOKUP] Malformed payload from Roblox API (missing data array)');
+      return res.status(502).json({
+        verified: false,
+        code: 'ROBLOX_INVALID_RESPONSE',
+        error: 'Respons server Roblox tidak lengkap. Silakan coba lagi.',
+      });
+    }
+
+    const match = userJson.data[0];
+    if (!match || typeof match.id !== 'number' || !match.id) {
       return res.status(404).json({
         verified: false,
         code: 'NOT_FOUND',
@@ -169,31 +270,7 @@ app.post('/api/roblox/lookup', robloxLookupLimiter, async (req: Request, res: Re
       });
     }
 
-    let avatarUrl = '';
-    try {
-      const thumbResp = await fetchWithTimeout(
-        `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${encodeURIComponent(String(match.id))}&size=150x150&format=Png&isCircular=false`,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'MAINBLOX-Topup-Platform/1.0',
-          },
-        },
-        6000,
-      );
-      if (thumbResp.ok) {
-        const thumbJson = (await thumbResp.json()) as {
-          data?: Array<{ imageUrl?: string; state?: string }>;
-        };
-        const imageUrl = thumbJson.data?.[0]?.imageUrl || '';
-        if (imageUrl.startsWith('https://')) {
-          avatarUrl = imageUrl;
-        }
-      }
-    } catch {
-      // Avatar fetch failure does not invalidate a confirmed Roblox user record
-    }
+    const avatarUrl = await fetchRobloxAvatarWithRetry(match.id, 2);
 
     return res.json({
       verified: true,
@@ -204,7 +281,9 @@ app.post('/api/roblox/lookup', robloxLookupLimiter, async (req: Request, res: Re
       avatarUrl,
     });
   } catch (err) {
-    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isAbort = isTimeoutError(err);
+    const errName = err instanceof Error ? err.name : 'UnknownError';
+    console.error(`[ROBLOX_LOOKUP_ERROR] code=${isAbort ? 'TIMEOUT' : 'NETWORK_ERROR'} name=${errName}`);
     return res.status(isAbort ? 504 : 503).json({
       verified: false,
       code: isAbort ? 'TIMEOUT' : 'NETWORK_ERROR',
@@ -268,6 +347,37 @@ app.post('/api/validate-gamepass', (req: Request, res: Response) => {
   }
 });
 
+// Return JSON 404 for unknown API endpoints instead of falling through to SPA HTML
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({
+    error: 'Endpoint API tidak ditemukan.',
+    code: 'NOT_FOUND',
+  });
+});
+
+// Safe Express error handler (never leaks stack traces or sensitive payloads)
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  const errObj = err as { status?: number; statusCode?: number; name?: string; type?: string };
+  const status =
+    typeof errObj?.status === 'number'
+      ? errObj.status
+      : typeof errObj?.statusCode === 'number'
+        ? errObj.statusCode
+        : 500;
+  const errName = errObj?.name || 'Error';
+  console.error(`[API_ERROR] method=${req.method} endpoint=${req.path} status=${status} name=${errName}`);
+  if (errObj?.type === 'entity.parse.failed') {
+    return res.status(400).json({
+      error: 'Format JSON permintaan tidak valid.',
+      code: 'INVALID_JSON',
+    });
+  }
+  return res.status(status >= 400 && status < 600 ? status : 500).json({
+    error: 'Terjadi gangguan pada server backend.',
+    code: 'INTERNAL_ERROR',
+  });
+});
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -287,11 +397,17 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`MAINBLOX server running on http://0.0.0.0:${PORT}`);
+    console.log(`MAINBLOX server running on http://0.0.0.0:${PORT} (env=${RUNTIME_ENV})`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start MAINBLOX server:', err);
-  process.exit(1);
-});
+// Skip binding a port when executed as a Vercel serverless function
+if (!IS_VERCEL) {
+  startServer().catch((err) => {
+    const errName = err instanceof Error ? err.name : 'UnknownError';
+    console.error(`Failed to start MAINBLOX server: ${errName}`);
+    process.exit(1);
+  });
+}
+
+export default app;
